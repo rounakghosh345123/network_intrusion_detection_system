@@ -22,14 +22,27 @@ document.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("clic
 // ---------- Load model status and info from Flask (/health and /model-info) ----------
 async function loadModelInfo() {
   try {
-    const health = await (await fetch(API_BASE + "/health")).json();
+    const healthResponse = await fetch(API_BASE + "/health");
+    const health = await healthResponse.json();
+    if (!healthResponse.ok || health.status !== "online") {
+      state.featureNames = [];
+      state.classMapping = {};
+      setStatus("offline", "Model Unavailable");
+      $("sideModelMeta").textContent = health.classes + " classes · " + health.features + " features";
+      $("engStatus").innerHTML = '<span class="pill attack">UNAVAILABLE</span>';
+      showError(health.error || "The model is not ready for inference.");
+      return;
+    }
+
     setStatus("online", "Model Online");
     $("sideModelMeta").textContent = health.classes + " classes · " + health.features + " features";
     $("engClasses").textContent = health.classes;
     $("engFeatures").textContent = health.features;
     $("engStatus").innerHTML = '<span class="pill safe">ONLINE</span>';
 
-    const info = await (await fetch(API_BASE + "/model-info")).json();
+    const infoResponse = await fetch(API_BASE + "/model-info");
+    if (!infoResponse.ok) throw new Error("Model information is unavailable.");
+    const info = await infoResponse.json();
     state.featureNames = info.feature_names;
     state.classMapping = info.class_mapping;
     drawCoverage();

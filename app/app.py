@@ -4,7 +4,11 @@ import numpy as np
 import joblib
 import plotly.express as px
 import os
+import sys
 
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
 st.set_page_config(
     page_title="Intrushield | Security Console",
     page_icon="🛡️",
@@ -99,8 +103,6 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
 MODEL_DIR = os.path.join(BASE_DIR, "models")
 
 MODEL_PATH = os.path.join(
@@ -118,59 +120,46 @@ MAPPING_PATH = os.path.join(
     "xgboost_attack_model_13class_mapping.joblib"
 )
 
+SCALER_PATH = os.path.join(
+    MODEL_DIR,
+    "xgboost_attack_model_13class_scaler.joblib"
+)
+
 @st.cache_resource
 def load_artifacts():
+    from backend.inference import build_class_mapping, load_scaler
+
     model = joblib.load(MODEL_PATH)
     features = joblib.load(FEATURE_PATH)
-    mapping = joblib.load(MAPPING_PATH)
+    mapping = build_class_mapping(joblib.load(MAPPING_PATH))
+    scaler = load_scaler(SCALER_PATH, joblib, features)
 
-    return model, features, mapping
+    return model, features, mapping, scaler
 
 
 try:
-    model, feature_columns, label_mapping = load_artifacts()
+    model, feature_columns, label_mapping, scaler = load_artifacts()
     model_loaded = True
 
-except Exception as e:
+except (FileNotFoundError, OSError, ValueError) as e:
     model_loaded = False
     model = None
     feature_columns = None
     label_mapping = None
+    scaler = None
     load_error = str(e)
 
 
 def get_label(prediction):
-
-    if isinstance(label_mapping, dict):
-
-        if prediction in label_mapping:
-            return label_mapping[prediction]
-
-        if str(prediction) in label_mapping:
-            return label_mapping[str(prediction)]
-
-        for key, value in label_mapping.items():
-
-            if value == prediction:
-                return key
-
-    return str(prediction)
+    return label_mapping.get(int(prediction), str(prediction))
 
 
 def make_predictions(data):
+    from backend.inference import predict_frame
 
-    X = data[feature_columns]
-
-    predictions = model.predict(X)
-
-    if hasattr(model, "predict_proba"):
-
-        probabilities = model.predict_proba(X)
-        confidence = probabilities.max(axis=1)
-
-    else:
-
-        confidence = np.ones(len(predictions))
+    predictions, confidence = predict_frame(
+        data, model, scaler, feature_columns
+    )
 
     labels = [get_label(pred) for pred in predictions]
 
@@ -364,8 +353,9 @@ if uploaded_file is not None:
     try:
 
         data = pd.read_csv(uploaded_file)
+        data.columns = [str(column).strip() for column in data.columns]
 
-    except Exception as e:
+    except (OSError, UnicodeDecodeError, pd.errors.EmptyDataError, pd.errors.ParserError) as e:
 
         st.error(f"Unable to read CSV file: {e}")
         st.stop()
